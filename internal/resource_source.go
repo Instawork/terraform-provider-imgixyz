@@ -302,7 +302,8 @@ func (r SourceResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		}
 	}
 
-	// Don't pass down our placeholder to update
+	// Don't pass down our placeholder to update. UpdateSource also omits the
+	// secret when the live access key id is unchanged.
 	if source.Deployment.S3SecretKey == SECRET_KEY_PLACEHOLDER {
 		source.Deployment.S3SecretKey = ""
 	}

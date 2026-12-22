@@ -50,8 +50,10 @@ type ImgixSourceDeployment struct {
 	Type                  string                 `jsonapi:"attr,type" json:"type,omitempty"`
 
 	// AWS S3 Specific Fields
-	S3AccessKey string  `jsonapi:"attr,s3_access_key" json:"s3_access_key,omitempty"`
-	S3SecretKey string  `jsonapi:"attr,s3_secret_key" json:"s3_secret_key,omitempty"`
+	S3AccessKey string `jsonapi:"attr,s3_access_key" json:"s3_access_key,omitempty"`
+	// omitempty is required: an empty secret must be absent from PATCH bodies.
+	// Imgix treats a present secret as a replacement value.
+	S3SecretKey string  `jsonapi:"attr,s3_secret_key,omitempty" json:"s3_secret_key,omitempty"`
 	S3Bucket    string  `jsonapi:"attr,s3_bucket" json:"s3_bucket,omitempty"`
 	S3Prefix    *string `jsonapi:"attr,s3_prefix" json:"s3_prefix,omitempty"`
 }
@@ -184,11 +186,38 @@ func (c *ImgixClient) CreateSource(ctx context.Context, source *ImgixSource) (*I
 	return remoteSource, nil
 }
 
+// prepareSourceUpdate drops s3_secret_key when the access key id is not
+// changing. Imgix does not return the secret, so state can still hold a
+// secret for a previous key. Sending that secret with the current key id
+// overwrites the live secret.
+func prepareSourceUpdate(current *ImgixSource, next *ImgixSource) {
+	if next == nil {
+		return
+	}
+	if next.Deployment.S3SecretKey == SECRET_KEY_PLACEHOLDER {
+		next.Deployment.S3SecretKey = ""
+	}
+	if current == nil || next.Deployment.S3AccessKey == "" {
+		return
+	}
+	if current.Deployment.S3AccessKey == next.Deployment.S3AccessKey {
+		next.Deployment.S3SecretKey = ""
+	}
+}
+
 func (c *ImgixClient) UpdateSource(ctx context.Context, source *ImgixSource) (*ImgixSource, error) {
 	if source.ID == "" {
 		return nil, fmt.Errorf("missing ID, can't call UpdateSource")
 	}
-	payload, err := jsonapi.Marshal(source)
+	current, err := c.GetSourceByID(ctx, source.ID)
+	if err != nil {
+		return nil, err
+	}
+	// Copy so clearing the secret does not mutate the caller's struct.
+	update := *source
+	update.Deployment = source.Deployment
+	prepareSourceUpdate(current, &update)
+	payload, err := jsonapi.Marshal(&update)
 	if err != nil {
 		return nil, err
 	}
